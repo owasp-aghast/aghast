@@ -363,6 +363,12 @@ For PR/MR pipelines you typically want to scan only the code touched by the chan
 
 **Important:** the default CI checkout is usually shallow (depth 1), which stops `git diff` from seeing the base. Disable shallow cloning or fetch the base branch explicitly before running the scan. Settings: GitHub Actions `fetch-depth: 0` on the checkout action; GitLab CI `GIT_DEPTH: "0"` as a job variable (plus an explicit `git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"` since GitLab's shallow clone doesn't pull the target branch even at full depth).
 
+Diff filtering treats `--diff-ref` and configured refs as revision expressions,
+never Git options. External diff programs, textconv and color are disabled for the
+machine-readable patch. Normal refs and revision ranges remain supported. When
+invoking from a checkout, remember that dotenv loads its `.env`; prefer a trusted
+working directory and explicit CI diff inputs for untrusted repositories.
+
 ### Diff-ref value per platform
 
 | Platform | `AGHAST_DIFF_REF` value |

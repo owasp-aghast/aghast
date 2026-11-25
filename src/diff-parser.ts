@@ -117,10 +117,20 @@ export function parseDiff(diffText: string): DiffMap {
  * Run `git diff <ref>` against a repository and return the raw unified diff.
  */
 export async function getDiff(repoPath: string, ref: string): Promise<string> {
+  // execFile prevents shell injection, but Git still interprets option-like refs.
+  // Validate here so CLI, environment, check config, and direct callers agree.
+  // eslint-disable-next-line no-control-regex -- Git refs must not contain control characters.
+  const controlCharacters = /[\x00-\x1f\x7f]/;
+  if (typeof ref !== 'string' || !ref.trim() || ref.startsWith('-') || controlCharacters.test(ref)) {
+    throw new Error('Invalid diff ref: expected a nonempty revision without a leading dash or control characters');
+  }
+
   return new Promise((resolve, reject) => {
     execFile(
       'git',
-      ['diff', ref],
+      // Keep revisions/ranges before the path separator; putting ref after it
+      // would silently interpret a revision as a path. Never run diff helpers.
+      ['diff', '--no-ext-diff', '--no-textconv', '--no-color', ref, '--'],
       { cwd: repoPath, maxBuffer: 50 * 1024 * 1024 }, // 50MB buffer
       (error, stdout, stderr) => {
         if (error) {
