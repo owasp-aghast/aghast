@@ -13,6 +13,7 @@ import { ERROR_CODES, formatError } from '../error-codes.js';
 import { DEFAULT_GENERIC_PROMPT } from '../defaults.js';
 import type { TargetDiscovery, DiscoveredTarget, DiscoveryOptions } from '../discovery.js';
 import type { SecurityCheck } from '../types.js';
+import { renderUntrustedEvidence } from './untrusted-evidence.js';
 
 const TAG = 'sarif-discovery';
 
@@ -23,12 +24,9 @@ function buildFindingPromptEnrichment(
   message: string,
   snippet?: string,
 ): string {
-  const snippetSection = snippet ? `\n- Code snippet from tool: ${snippet}` : '';
   return `\n\nFINDING DETAILS:
 
-- File: ${file}
-- Lines: ${startLine}-${endLine}
-- Tool's finding description: ${message}${snippetSection}
+${renderUntrustedEvidence({ file, startLine, endLine, message, ...(snippet ? { snippet } : {}) })}
 
 You MUST:
 - Analyze ONLY this specific finding — do not search for or report issues at other locations

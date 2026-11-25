@@ -684,16 +684,18 @@ describe('runMultiScan (multi-target checks)', () => {
 
     // First target: src/example.ts:3-5
     assert.ok(provider.callHistory[0].instructions.includes('TARGET LOCATION:'));
-    assert.ok(provider.callHistory[0].instructions.includes('- File: src/example.ts'));
-    assert.ok(provider.callHistory[0].instructions.includes('- Lines: 3-5'));
+    const locations = provider.callHistory.map(({ instructions }) => {
+      const json = instructions.match(/<untrusted_scan_evidence>\n([\s\S]*?)\n<\/untrusted_scan_evidence>/)?.[1];
+      assert.ok(json, 'target metadata is framed as untrusted JSON');
+      return JSON.parse(json);
+    });
+    assert.deepEqual(locations[0], { file: 'src/example.ts', startLine: 3, endLine: 5 });
 
     // Second target: src/example.ts:8-11
-    assert.ok(provider.callHistory[1].instructions.includes('- File: src/example.ts'));
-    assert.ok(provider.callHistory[1].instructions.includes('- Lines: 8-11'));
+    assert.deepEqual(locations[1], { file: 'src/example.ts', startLine: 8, endLine: 11 });
 
     // Third target: src/example.ts:1-2
-    assert.ok(provider.callHistory[2].instructions.includes('- File: src/example.ts'));
-    assert.ok(provider.callHistory[2].instructions.includes('- Lines: 1-2'));
+    assert.deepEqual(locations[2], { file: 'src/example.ts', startLine: 1, endLine: 2 });
   });
 
   it('agentOptions from discovery propagate to agent provider executeCheck', async () => {

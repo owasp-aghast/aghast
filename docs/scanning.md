@@ -290,6 +290,8 @@ for the full field reference for each.
 
 Diff filtering narrows findings to code touched by a git diff (plus call-graph flow). It activates automatically on all supporting discoveries whenever you provide a diff source (`--diff-ref`, `--diff-file`, `AGHAST_DIFF_REF`, or a check-level `diffRef`). OpenAnt (used for the call graph) is optional: if it isn't installed and no `AGHAST_OPENANT_DATASET` is provided, the filter falls back to **depth-0 mode** — file and line overlap only, no call-graph flow. A warning is logged when the fallback triggers. Set `checkTarget.diffFilter: false` on a specific check to exempt it. See [How It Works](how-it-works.md#diff-filtering-narrowing-a-discovery-to-changed-code) for details.
 
+Imported SARIF locations, messages and snippets are framed as untrusted evidence. A model can still misjudge a finding. Preventing command execution also requires the read-only tool restrictions in the Claude provider.
+
 Analysis modes for `targeted` checks (`checkTarget.analysisMode`):
 
 | Mode | Discovery | Description |

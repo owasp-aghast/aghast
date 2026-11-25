@@ -4,6 +4,8 @@
  * analyzes the specific code location discovered by the scanner.
  */
 
+import { renderUntrustedEvidence } from './untrusted-evidence.js';
+
 export function buildSarifTargetPromptEnrichment(
   file: string,
   startLine: number,
@@ -12,8 +14,7 @@ export function buildSarifTargetPromptEnrichment(
   return `\n\nTARGET LOCATION:
 
 You are analyzing a specific code location:
-- File: ${file}
-- Lines: ${startLine}-${endLine}
+${renderUntrustedEvidence({ file, startLine, endLine })}
 
 You MUST:
 - Analyze ONLY this specific target location — do not search for or report issues at other locations
