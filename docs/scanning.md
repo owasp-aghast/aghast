@@ -167,6 +167,15 @@ An optional `runtime-config.json` in the config directory (or specified via `--r
 
 Results are written to `security_checks_results.<ext>` in the target repo by default (override with `--output`).
 
+Reports replace existing regular files atomically using private temporary files.
+Symlink report destinations and linked descendant output directories are rejected;
+individual issue directories follow the same policy. Existing filenames, formats
+and repeated-scan overwrite behavior are preserved. Replacement creates a new file
+with private permissions (0600 where supported), rather than retaining an existing
+inode's mode/ACL. Choose a trusted output directory for sensitive reports. These
+portable filesystem checks target hostile checkout entries; they are not a defense
+against a separate local process concurrently renaming parent directories.
+
 - **JSON** (default) - structured results with summary, per-check details, issues, and token usage
 - **SARIF** - SARIF 2.1.0 output compatible with GitHub Code Scanning and other SARIF viewers
 - **CSV** - one row per issue (plus one row per `ERROR` check) for spreadsheet analysis. UTF-8 encoded, no BOM, RFC 4180 quoting, CRLF line endings. Descriptions are flattened to a single line and truncated to 500 chars. The structured `dataFlow` taint trace is omitted; use SARIF or JSON for the full trace.

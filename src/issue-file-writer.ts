@@ -10,7 +10,8 @@
  * markup in AI responses or source code snippets.
  */
 
-import { mkdir, writeFile, readdir, unlink } from 'node:fs/promises';
+import { readdir, unlink } from 'node:fs/promises';
+import { ensureSafeOutputDirectory, writeSafeOutput } from './safe-output.js';
 import { basename, resolve, sep } from 'node:path';
 import type { ScanResults, SecurityIssue, DataFlowStep } from './types.js';
 // Reuse the shared escaper from the HTML report formatter rather than keeping a
@@ -288,8 +289,9 @@ export async function writeIndividualIssueFiles(
   format: IndividualIssueFormat = 'markdown',
 ): Promise<WriteIndividualIssueFilesResult> {
   const projectName = deriveProjectName(results);
-  const rootDir = resolve(outputDir, `security_issues_${projectName}`);
-  await mkdir(rootDir, { recursive: true });
+  const rootDir = await ensureSafeOutputDirectory(
+    resolve(outputDir, `security_issues_${projectName}`), outputDir,
+  );
 
   // Clear before writing, so a run with fewer findings than the last one does
   // not leave the surplus behind looking current.
@@ -311,13 +313,13 @@ export async function writeIndividualIssueFiles(
 
   for (const [checkId, issues] of grouped) {
     const checkDir = resolve(rootDir, safeFilename(checkId));
-    await mkdir(checkDir, { recursive: true });
+    await ensureSafeOutputDirectory(checkDir, rootDir);
     let n = 1;
     for (const issue of issues) {
       const fileSlug = safeFilename(issue.file);
       const fileName = `issue_${pad3(n)}_${fileSlug}.${ext}`;
       const fullPath = resolve(checkDir, fileName);
-      await writeFile(fullPath, renderIssue(issue, format), 'utf-8');
+      await writeSafeOutput(fullPath, renderIssue(issue, format), rootDir);
       files.push(fullPath);
       n++;
     }

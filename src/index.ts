@@ -4,8 +4,9 @@
  */
 
 import 'dotenv/config';
-import { readFile, writeFile, stat, mkdir, readdir } from 'node:fs/promises';
-import { resolve, dirname } from 'node:path';
+import { readFile, stat, readdir } from 'node:fs/promises';
+import { resolve, basename, dirname } from 'node:path';
+import { resolveReportDirectory, writeSafeOutput } from './safe-output.js';
 import { runMultiScanWithCost, type MultiScanOptions } from './scan-runner.js';
 import type { JudgeOptions } from './judge.js';
 import { loadDefaultPricing, mergePricing, formatCostSourceLabel } from './cost-calculator.js';
@@ -1074,16 +1075,15 @@ export async function runScan(args: string[]): Promise<void> {
     } else {
       resolvedOutputPath = resolve(effectiveRepoPath, 'security_checks_results' + formatter.fileExtension);
     }
-    await mkdir(dirname(resolvedOutputPath), { recursive: true });
-    await writeFile(resolvedOutputPath, formatter.format(results), 'utf-8');
+    const reportDirectory = await resolveReportDirectory(dirname(resolvedOutputPath), effectiveRepoPath);
+    await writeSafeOutput(resolve(reportDirectory, basename(resolvedOutputPath)), formatter.format(results));
 
     // Optional: write one file per issue alongside the main report (Spec E.3.2).
     let individualIssueDir: string | undefined;
     let individualIssueCount = 0;
     if (runtimeConfig.reporting?.includeIndividualIssueFiles && results.issues.length > 0) {
       const issueFormat: IndividualIssueFormat = runtimeConfig.reporting.individualIssueFormat ?? 'markdown';
-      const issueOutputDir = dirname(resolvedOutputPath);
-      const written = await writeIndividualIssueFiles(results, issueOutputDir, issueFormat);
+      const written = await writeIndividualIssueFiles(results, reportDirectory, issueFormat);
       individualIssueDir = written.rootDir;
       individualIssueCount = written.files.length;
       logProgress(TAG, `Wrote ${individualIssueCount} individual issue file(s) to ${individualIssueDir}`);

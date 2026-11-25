@@ -4,7 +4,7 @@
 
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, readdir, writeFile, mkdir, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 import { writeIndividualIssueFiles } from '../src/issue-file-writer.js';
@@ -77,6 +77,31 @@ describe('writeIndividualIssueFiles', () => {
     assert.ok(body.includes('## Code Snippet'));
     assert.ok(body.includes('## Recommendation'));
   });
+
+  for (const linkedPart of ['root', 'check']) {
+    it(`rejects a linked individual-issue ${linkedPart} directory`, async t => {
+      const out = resolve(tmp, `linked-${linkedPart}`);
+      const outside = resolve(tmp, `outside-${linkedPart}`);
+      await mkdir(out);
+      await mkdir(outside);
+      await writeFile(join(outside, 'issue_001_keep.md'), 'original');
+      const root = join(out, 'security_issues_my-app');
+      if (linkedPart === 'check') await mkdir(root);
+      const linked = linkedPart === 'root' ? root : join(root, 'aghast-sqli');
+      try {
+        await symlink(outside, linked, 'junction');
+      } catch (error) {
+        if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+          t.skip('Windows account cannot create directory links');
+          return;
+        }
+        throw error;
+      }
+      await assert.rejects(writeIndividualIssueFiles(makeResults([makeIssue()]), out), /Unsafe output directory/);
+      assert.equal(await readFile(join(outside, 'issue_001_keep.md'), 'utf8'), 'original');
+      assert.deepEqual(await readdir(outside), ['issue_001_keep.md']);
+    });
+  }
 
   it('numbers issues in same check from 001 and zero-pads to 3 digits', async () => {
     const out = resolve(tmp, 'case2');
