@@ -3,6 +3,7 @@
  * Uses @anthropic-ai/claude-agent-sdk per spec Section 6.2 / Appendix C.8.
  */
 
+import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentProvider, AgentResponse, ProviderConfig, CheckResponse, ProviderModelInfo, TokenUsage } from './types.js';
 import { DEFAULT_MODEL, FatalProviderError } from './types.js';
 // import { parseAgentResponse } from './response-parser.js';
@@ -10,6 +11,26 @@ import { logProgress, logDebug, logDebugFull, logWarn, createTimer, getLogLevel 
 import { OUTPUT_SCHEMA } from './provider-utils.js';
 
 const TAG = 'agent-provider';
+
+function hasCustomBearerAuth(): boolean {
+  return Boolean(process.env.ANTHROPIC_BASE_URL?.trim() && process.env.ANTHROPIC_AUTH_TOKEN?.trim());
+}
+
+/** Restrict capabilities, not just the tools that receive automatic approval.
+ * Control-only sessions also need isolation: settings can start hooks/MCP
+ * servers before the model receives scan instructions. */
+function readOnlySessionOptions(): Options {
+  return {
+    tools: ['Read', 'Glob', 'Grep'],
+    allowedTools: ['Read', 'Glob', 'Grep'],
+    disallowedTools: ['mcp__*'],
+    permissionMode: 'dontAsk',
+    settingSources: [],
+    strictMcpConfig: true,
+    mcpServers: {},
+    settings: { disableAllHooks: true },
+  };
+}
 
 /** Hit the Anthropic API /v1/models endpoint (full canonical model list). */
 async function listModelsViaApiKey(apiKey: string): Promise<readonly ProviderModelInfo[]> {
@@ -45,7 +66,7 @@ async function listModelsViaAgentSdk(): Promise<readonly ProviderModelInfo[]> {
     await block;
     await new Promise<never>(() => {});
   })();
-  const q = query({ prompt, options: {} });
+  const q = query({ prompt, options: readOnlySessionOptions() });
   try {
     const models = await q.supportedModels();
     return models.map((m) => ({
@@ -72,7 +93,7 @@ function isInvalidModelError(message: string): boolean {
 /** Type for the SDK query function — injectable for testing. */
 export type QueryFn = (params: {
   prompt: string;
-  options: Record<string, unknown>;
+  options: Options;
 }) => AsyncIterable<Record<string, unknown>>;
 
 const LOGIN_PROBE_TIMEOUT_MS = 8000; // accountInfo() round-trip cap; treat a hang as "not logged in"
@@ -98,7 +119,7 @@ async function probeLocalLogin(): Promise<boolean> {
     await block;
     await new Promise<never>(() => {});
   })();
-  const q = query({ prompt, options: {} });
+  const q = query({ prompt, options: readOnlySessionOptions() });
   try {
     const info = await Promise.race([
       q.accountInfo(),
@@ -130,6 +151,7 @@ function detectLocalLogin(): Promise<boolean> {
 
 export class ClaudeCodeProvider implements AgentProvider {
   private apiKey: string | undefined;
+  private useCustomBearerAuth = false;
   private useLocalClaude: boolean = false;
   private model: string = DEFAULT_MODEL;
   private _queryFn: QueryFn | undefined;
@@ -152,40 +174,40 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 
   async checkPrerequisites(): Promise<void> {
-    // Auth resolution order: explicit API key → forced local mode → detected local login.
-    if (process.env.ANTHROPIC_API_KEY) return;
+    if (process.env.ANTHROPIC_API_KEY || hasCustomBearerAuth()) return;
     if (process.env.AGHAST_LOCAL_CLAUDE === 'true') return;
     if (await this._detectLocalLogin()) return;
     throw new Error(
-      'No Claude credentials found. Set ANTHROPIC_API_KEY, or log in to a local Claude session (run `claude` and use /login).',
+      'No Claude credentials found. Set ANTHROPIC_API_KEY, set ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, or log in to a local Claude session (run `claude` and use /login).',
     );
   }
 
   async initialize(config: ProviderConfig): Promise<void> {
     this.apiKey = config.apiKey ?? process.env.ANTHROPIC_API_KEY;
+    this.useCustomBearerAuth = !this.apiKey && hasCustomBearerAuth();
     // Model selection priority: config.model (from AGHAST_AI_MODEL env or runtime config) > DEFAULT_MODEL
     if (config.model) {
       this.model = config.model;
     }
-    // Local mode when no API key is available: forced via AGHAST_LOCAL_CLAUDE, otherwise
-    // auto-detected by probing the local session's login status (memoized, so this reuses
-    // any probe already run in checkPrerequisites).
-    if (this.apiKey) {
+    // Probe for a local login only when no explicit credentials were supplied.
+    if (this.apiKey || this.useCustomBearerAuth) {
       this.useLocalClaude = false;
     } else if (process.env.AGHAST_LOCAL_CLAUDE === 'true') {
       this.useLocalClaude = true;
     } else {
       this.useLocalClaude = await this._detectLocalLogin();
     }
-    if (!this.apiKey && !this.useLocalClaude) {
+    if (!this.apiKey && !this.useCustomBearerAuth && !this.useLocalClaude) {
       throw new Error(
-        'ANTHROPIC_API_KEY is required, or log in to a local Claude session (run `claude` and use /login).',
+        'Set ANTHROPIC_API_KEY, set ANTHROPIC_BASE_URL and ANTHROPIC_AUTH_TOKEN, or log in to a local Claude session (run `claude` and use /login).',
       );
     }
     if (config.model) {
       await this.validateConfiguredModel(config.model);
     }
-    if (this.useLocalClaude) {
+    if (this.useCustomBearerAuth) {
+      logDebug(TAG, 'Using bearer-token authentication for a custom Claude endpoint');
+    } else if (this.useLocalClaude) {
       logProgress(TAG, 'Using local Claude Code session for authentication');
     } else {
       logDebug(TAG, 'Using API key for authentication');
@@ -319,11 +341,10 @@ export class ClaudeCodeProvider implements AgentProvider {
     const conversation = queryFn({
       prompt,
       options: {
+        ...readOnlySessionOptions(),
         model: this.model,
         cwd: repositoryPath,
-        allowedTools: ['Read', 'Glob', 'Grep'],
         maxTurns: effectiveMaxTurns,
-        permissionMode: 'bypassPermissions',
         outputFormat: {
           type: 'json_schema',
           schema: OUTPUT_SCHEMA,
@@ -581,6 +602,6 @@ export class ClaudeCodeProvider implements AgentProvider {
   }
 
   async validateConfig(): Promise<boolean> {
-    return !!this.apiKey || this.useLocalClaude;
+    return !!this.apiKey || this.useCustomBearerAuth || this.useLocalClaude;
   }
 }

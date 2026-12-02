@@ -122,6 +122,26 @@ aghast supports multiple agent providers via the `--agent-provider` flag or `age
 
 When an explicit Claude Code model is configured, aghast validates it before scanning and prints the models available to the active credentials if it is unsupported. Use `aghast build-config` interactively to select from the same list.
 
+Claude scans expose read/search tools and structured output and disable ambient Claude settings, hooks and MCP servers. These restrictions do not provide operating-system isolation.
+
+### Using a custom Claude endpoint
+
+If your Claude user settings supplied a custom endpoint or bearer token, set
+`ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` in the environment that launches
+AGHAST. Inject the token through your shell's secret manager or your CI secret
+store. Leave `ANTHROPIC_API_KEY` unset for bearer-token authentication.
+
+For example, with `ANTHROPIC_AUTH_TOKEN` already exported by your secret manager:
+
+```sh
+ANTHROPIC_BASE_URL=https://claude-proxy.example.com \
+aghast scan ./repo --config-dir ./checks-config --agent-provider claude-code
+```
+
+AGHAST uses this pair without checking for a local Claude login. The Claude SDK
+reads both variables from the process environment. Claude user settings, hooks
+and MCP servers stay disabled.
+
 ### Using OpenCode
 
 [Click for a video introduction to OpenCode support.](https://youtu.be/NkOc6pLanmQ)

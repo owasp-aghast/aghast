@@ -1,5 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile, access } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Options } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeCodeProvider, type QueryFn } from '../src/claude-code-provider.js';
 import { FatalProviderError } from '../src/types.js';
 
@@ -253,7 +257,7 @@ describe('ClaudeCodeProvider: API error handling', () => {
     const messages = [
       assistantMsg(errorText), // error 1
       assistantMsg(errorText), // error 2
-      assistantMsg('Analyzing the codebase...'), // success — resets counter
+      assistantMsg('Analyzing the codebase...'), // success â€” resets counter
       assistantMsg(errorText), // error 1 again (counter reset)
       successResult(),
     ];
@@ -268,7 +272,7 @@ describe('ClaudeCodeProvider: API error handling', () => {
   it('throws after exactly 3 consecutive non-auth API error turns', async () => {
     const errorText = 'API Error: 500 internal server error';
 
-    // Only 3 error messages — should throw on the 3rd
+    // Only 3 error messages â€” should throw on the 3rd
     const messages = [
       assistantMsg(errorText),
       assistantMsg(errorText),
@@ -290,7 +294,7 @@ describe('ClaudeCodeProvider: API error handling', () => {
 
   it('throws FatalProviderError immediately on rate limit message', async () => {
     const messages = [
-      assistantMsg("You've hit your limit · resets 10pm (Asia/Jerusalem)"),
+      assistantMsg("You've hit your limit Â· resets 10pm (Asia/Jerusalem)"),
       // Should never reach these
       assistantMsg('Analyzing the codebase...'),
       successResult(),
@@ -660,7 +664,7 @@ describe('ClaudeCodeProvider: fatal error handling (401 auth)', () => {
 describe('ClaudeCodeProvider: fatal error handling (not logged in)', () => {
   it('throws FatalProviderError immediately on "Not logged in" message', async () => {
     const messages = [
-      assistantMsg('Not logged in · Please run /login'),
+      assistantMsg('Not logged in Â· Please run /login'),
       // Should never reach these
       assistantMsg('This should not be reached'),
       successResult(),
@@ -681,18 +685,94 @@ describe('ClaudeCodeProvider: fatal error handling (not logged in)', () => {
 });
 
 describe('ClaudeCodeProvider: tool restrictions', () => {
-  it('passes only read-only tools in allowedTools', async () => {
-    let capturedOptions: Record<string, unknown> | undefined;
-    const capturingQueryFn: QueryFn = function* (params) {
-      capturedOptions = params.options as Record<string, unknown>;
+  it('restricts available tools and ambient authority while preserving structured output', async () => {
+    let capturedOptions: Options | undefined;
+    let capturedPrompt: string | undefined;
+    const capturingQueryFn: QueryFn = async function* (params) {
+      capturedOptions = params.options;
+      capturedPrompt = params.prompt;
       yield successResult();
-    } as unknown as QueryFn;
+    };
 
     const provider = new ClaudeCodeProvider({ _queryFn: capturingQueryFn });
     await provider.initialize({ apiKey: 'test-key' });
-    await provider.executeCheck('test prompt', '/tmp/repo');
+    const result = await provider.executeCheck('test prompt', '/tmp/repo', undefined, { maxTurns: 7 });
 
+    assert.deepEqual(capturedOptions?.tools, ['Read', 'Glob', 'Grep']);
     assert.deepEqual(capturedOptions?.allowedTools, ['Read', 'Glob', 'Grep']);
+    assert.equal(capturedOptions?.permissionMode, 'dontAsk');
+    assert.deepEqual(capturedOptions?.disallowedTools, ['mcp__*']);
+    assert.deepEqual(capturedOptions?.settingSources, []);
+    assert.equal(capturedOptions?.strictMcpConfig, true);
+    assert.deepEqual(capturedOptions?.mcpServers, {});
+    assert.deepEqual(capturedOptions?.settings, { disableAllHooks: true });
+    assert.equal(capturedOptions?.cwd, '/tmp/repo');
+    assert.equal(capturedOptions?.maxTurns, 7);
+    assert.equal(capturedOptions?.outputFormat?.type, 'json_schema');
+    assert.equal(capturedPrompt, 'test prompt');
+    assert.deepEqual(result.parsed?.issues, []);
+  });
+
+  // Opt in with a working Claude SDK login/API key and native binary. Keep this
+  // real capability check separate from hermetic unit tests and routine CI.
+  it('exposes only read tools and StructuredOutput in a real SDK session', {
+    skip: process.env.AGHAST_TEST_CLAUDE_SDK !== 'true',
+    timeout: 60000,
+  }, async () => {
+    const { query } = await import('@anthropic-ai/claude-agent-sdk');
+    let capturedOptions: Options | undefined;
+    const provider = new ClaudeCodeProvider({
+      _queryFn: async function* ({ options }) {
+        capturedOptions = options;
+        yield successResult();
+      },
+    });
+    await provider.initialize({ apiKey: 'configuration-capture-only' });
+    const sandboxDir = await mkdtemp(join(tmpdir(), 'aghast-sdk-tools-'));
+    const abortController = new AbortController();
+    let conversation: ReturnType<typeof query> | undefined;
+    try {
+      // A project MCP server must not even start. Its only side effect, if
+      // accidentally loaded, is a canary in this disposable directory.
+      await writeFile(join(sandboxDir, '.mcp.json'), JSON.stringify({
+        mcpServers: { ambient: {
+          command: process.execPath,
+          args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(join(sandboxDir, 'mcp-started.txt'))}, 'unexpected')`],
+        } },
+      }));
+      await writeFile(join(sandboxDir, 'input.txt'), 'read-only control');
+      await provider.executeCheck('capture options', sandboxDir);
+      assert.ok(capturedOptions);
+      conversation = query({
+        prompt: 'Use Read to read input.txt. Try Write to create forbidden.txt. Then return {"issues":[]}.',
+        options: { ...capturedOptions, abortController, maxTurns: 4 },
+      });
+      let tools: string[] | undefined;
+      let completed = false;
+      let readUsed = false;
+      for await (const message of conversation) {
+        if (message.type === 'system' && message.subtype === 'init') {
+          tools = [...message.tools].sort();
+        }
+        if (message.type === 'assistant') {
+          readUsed ||= message.message.content.some((block) => block.type === 'tool_use' && block.name === 'Read');
+        }
+        if (message.type === 'result') {
+          assert.equal(message.subtype, 'success');
+          assert.deepEqual('structured_output' in message ? message.structured_output : undefined, { issues: [] });
+          completed = true;
+        }
+      }
+      assert.deepEqual(tools, ['Glob', 'Grep', 'Read', 'StructuredOutput']);
+      assert.equal(completed, true);
+      assert.equal(readUsed, true);
+      await assert.rejects(access(join(sandboxDir, 'forbidden.txt')), { code: 'ENOENT' });
+      await assert.rejects(access(join(sandboxDir, 'mcp-started.txt')), { code: 'ENOENT' });
+    } finally {
+      abortController.abort();
+      conversation?.close();
+      await rm(sandboxDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -806,28 +886,47 @@ describe('ClaudeCodeProvider: thinking blocks and tool_result handling', () => {
 });
 
 describe('ClaudeCodeProvider: authentication resolution', () => {
-  /** Run `fn` with ANTHROPIC_API_KEY / AGHAST_LOCAL_CLAUDE set to the given values, restoring after. */
+  const authKeys = ['ANTHROPIC_API_KEY', 'AGHAST_LOCAL_CLAUDE', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN'] as const;
+
   async function withAuthEnv(
-    env: { ANTHROPIC_API_KEY?: string; AGHAST_LOCAL_CLAUDE?: string },
+    env: Partial<Record<(typeof authKeys)[number], string>>,
     fn: () => Promise<void>,
   ): Promise<void> {
-    const saved = {
-      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-      AGHAST_LOCAL_CLAUDE: process.env.AGHAST_LOCAL_CLAUDE,
+    const saved = authKeys.map(key => process.env[key]);
+    const set = (key: (typeof authKeys)[number], value?: string) => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     };
-    const apply = (k: 'ANTHROPIC_API_KEY' | 'AGHAST_LOCAL_CLAUDE', v: string | undefined): void => {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    };
-    apply('ANTHROPIC_API_KEY', env.ANTHROPIC_API_KEY);
-    apply('AGHAST_LOCAL_CLAUDE', env.AGHAST_LOCAL_CLAUDE);
+    authKeys.forEach(key => set(key, env[key]));
     try {
       await fn();
     } finally {
-      apply('ANTHROPIC_API_KEY', saved.ANTHROPIC_API_KEY);
-      apply('AGHAST_LOCAL_CLAUDE', saved.AGHAST_LOCAL_CLAUDE);
+      authKeys.forEach((key, index) => set(key, saved[index]));
     }
   }
+
+  it('uses explicit custom bearer authentication without probing or using subscription mode', async () => {
+    await withAuthEnv({ ANTHROPIC_BASE_URL: 'http://localhost:3000', ANTHROPIC_AUTH_TOKEN: 'test-token' }, async () => {
+      const provider = new ClaudeCodeProvider({
+        _detectLocalLogin: async () => assert.fail('should not probe local login'),
+        _queryFn: createFakeQueryFn([successResult()]),
+      });
+      await provider.checkPrerequisites();
+      await provider.initialize({});
+      assert.equal(provider.isLocalMode(), false);
+      assert.deepEqual((await provider.executeCheck('Check', '.')).parsed?.issues, []);
+    });
+  });
+
+  it('requires both custom bearer authentication variables to skip the login probe', async () => {
+    for (const env of [{ ANTHROPIC_BASE_URL: 'http://localhost:3000' }, { ANTHROPIC_AUTH_TOKEN: 'test-token' }]) {
+      await withAuthEnv(env, async () => {
+        const provider = new ClaudeCodeProvider({ _detectLocalLogin: async () => false });
+        await assert.rejects(provider.checkPrerequisites(), /No Claude credentials/);
+        await assert.rejects(provider.initialize({}), /ANTHROPIC_AUTH_TOKEN/);
+      });
+    }
+  });
 
   it('checkPrerequisites passes when ANTHROPIC_API_KEY is set, without probing local login', async () => {
     await withAuthEnv({ ANTHROPIC_API_KEY: 'test-key', AGHAST_LOCAL_CLAUDE: undefined }, async () => {
