@@ -5,7 +5,7 @@
  * Implements spec Appendix B.1.
  */
 
-import { readFile, readdir, access, constants } from 'node:fs/promises';
+import { readFile, readdir, access, constants, realpath } from 'node:fs/promises';
 import { resolve, join, basename } from 'node:path';
 import picomatch from 'picomatch';
 import { normalizeRepoPath } from './repository-analyzer.js';
@@ -18,6 +18,7 @@ import type {
 import { getCheckType, getValidCheckTypes } from './check-types.js';
 import { getRegisteredDiscoveries } from './discovery.js';
 import { evaluateMatchCriteria, getRepoSnapshot } from './repo-scan.js';
+import { resolveCheckAsset } from './check-assets.js';
 
 // --- Layer 1: Check Registry ---
 
@@ -379,6 +380,7 @@ export async function loadCheckDefinition(checkFolderPath: string): Promise<Chec
  */
 export async function discoverCheckFolders(
   checksDirs: string[],
+  assetRoot?: string,
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
 
@@ -395,6 +397,7 @@ export async function discoverCheckFolders(
       const folderPath = join(dir, entry);
       const checkJsonPath = join(folderPath, entry + '.json');
       try {
+        await resolveCheckAsset(assetRoot ?? dir, folderPath, `${entry}.json`, `Check "${entry}" definition`);
         await access(checkJsonPath, constants.R_OK);
         // Load just to get the id
         const def = await loadCheckDefinition(folderPath);
@@ -416,6 +419,7 @@ export async function discoverCheckFolders(
 export async function resolveChecks(
   registry: CheckRegistry,
   checkFolders: Map<string, string>,
+  assetRoot?: string,
 ): Promise<SecurityCheck[]> {
   const checks: SecurityCheck[] = [];
 
@@ -427,6 +431,11 @@ export async function resolveChecks(
       );
     }
 
+    // CLI supplies the operator-selected config package. Standalone callers
+    // default to a single check folder, without changing legacy flat APIs.
+    const checkAssetRoot = resolve(assetRoot ?? folderPath);
+    await resolveCheckAsset(checkAssetRoot, folderPath, '.', `Check "${entry.id}" folder`);
+    await resolveCheckAsset(checkAssetRoot, folderPath, `${basename(folderPath)}.json`, `Check "${entry.id}" definition`);
     const def = await loadCheckDefinition(folderPath);
     if (def.id !== entry.id) {
       throw new Error(
@@ -440,9 +449,12 @@ export async function resolveChecks(
       name: def.name,
       repositories: entry.repositories,
       excludeRepositories: entry.excludeRepositories,
-      instructionsFile: def.instructionsFile ? resolve(folderPath, def.instructionsFile) : undefined,
+      instructionsFile: def.instructionsFile
+        ? await resolveCheckAsset(checkAssetRoot, folderPath, def.instructionsFile, `Check "${entry.id}" instructionsFile`)
+        : undefined,
       enabled: entry.enabled,
       checkDir: folderPath,
+      checkAssetRoot: await realpath(checkAssetRoot),
     };
 
     if (entry.matchCriteria) merged.matchCriteria = entry.matchCriteria;
@@ -461,11 +473,11 @@ export async function resolveChecks(
       if (merged.checkTarget.rules) {
         const rules = merged.checkTarget.rules;
         merged.checkTarget.rules = Array.isArray(rules)
-          ? rules.map((r) => resolve(folderPath, r))
-          : resolve(folderPath, rules);
+          ? await Promise.all(rules.map((r) => resolveCheckAsset(checkAssetRoot, folderPath, r, `Check "${entry.id}" rules`)))
+          : await resolveCheckAsset(checkAssetRoot, folderPath, rules, `Check "${entry.id}" rules`);
       }
       if (merged.checkTarget.config) {
-        merged.checkTarget.config = resolve(folderPath, merged.checkTarget.config);
+        merged.checkTarget.config = await resolveCheckAsset(checkAssetRoot, folderPath, merged.checkTarget.config, `Check "${entry.id}" config`);
       }
     }
 
@@ -562,7 +574,9 @@ export async function validateCheck(
     errors.push('Check is missing required "instructionsFile" field');
   } else {
     // instructionsFile may already be an absolute path (from resolveChecks)
-    const instructionsPath = resolve(basePath, check.instructionsFile);
+    const instructionsPath = check.checkAssetRoot
+      ? await resolveCheckAsset(check.checkAssetRoot, basePath, check.instructionsFile, `Check "${check.id}" instructionsFile`)
+      : resolve(basePath, check.instructionsFile);
     try {
       const markdown = await readFile(instructionsPath, 'utf-8');
       if (markdown.trim() === '') {
@@ -591,8 +605,8 @@ export { normalizeRepoPath } from './repository-analyzer.js';
  * Entries in excludeRepositories override matches (exclusion wins).
  * Uses bidirectional substring matching on normalized paths.
  */
-export function checkMatchesRepository(
-  check: SecurityCheck,
+export function checkMatchesRepository<T extends CheckRegistryEntry>(
+  check: T,
   repositoryUrl: string,
 ): boolean {
   const normalizedRepo = normalizeRepoPath(repositoryUrl);
@@ -645,11 +659,11 @@ export function filterChecksForRepository(
  * - Otherwise, if `matchCriteria` is set and evaluates true against the repo
  *   snapshot, the check is included.
  */
-export async function filterChecksForRepositoryAsync(
-  checks: SecurityCheck[],
+export async function filterChecksForRepositoryAsync<T extends CheckRegistryEntry>(
+  checks: T[],
   repositoryUrl: string,
   repositoryPath: string,
-): Promise<SecurityCheck[]> {
+): Promise<T[]> {
   const enabled = checks.filter((c) => c.enabled !== false);
 
   let needsSnapshot = false;
@@ -671,7 +685,7 @@ export async function filterChecksForRepositoryAsync(
   // different drive-letter casing.
   const snapshot = await getRepoSnapshot(repositoryPath);
 
-  const result: SecurityCheck[] = [];
+  const result: T[] = [];
   for (const check of enabled) {
     if (checkMatchesRepository(check, repositoryUrl)) {
       result.push(check);
@@ -746,7 +760,9 @@ export async function loadCheckDetails(
   if (!check.instructionsFile) {
     throw new Error(`Check "${check.id}" has no instructionsFile`);
   }
-  const instructionsPath = resolve(basePath, check.instructionsFile);
+  const instructionsPath = check.checkAssetRoot
+    ? await resolveCheckAsset(check.checkAssetRoot, basePath, check.instructionsFile, `Check "${check.id}" instructionsFile`)
+    : resolve(basePath, check.instructionsFile);
   let markdown: string;
   try {
     markdown = await readFile(instructionsPath, 'utf-8');

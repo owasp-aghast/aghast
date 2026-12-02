@@ -100,6 +100,8 @@ export interface SecurityCheck {
   model?: string;
   /** Path to the check folder (set during resolution). */
   checkDir?: string;
+  /** Trusted asset boundary assigned by the layered definition loader. */
+  checkAssetRoot?: string;
   /** Dynamic repository matching criteria (Layer 1). */
   matchCriteria?: MatchCriteria;
   /** Execution order — lower runs first; unset sorts to end (stable). */

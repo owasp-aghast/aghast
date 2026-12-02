@@ -307,6 +307,22 @@ The `discovery` field on `checkTarget` specifies how targets are found for `targ
 | `glob` | None | Walks the repository and selects whole-file targets matching a glob pattern (e.g. `src/routes/**/*.ts`). Targeted checks only. Always skips: `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `.tox`, `.mypy_cache`, `.pytest_cache`, `dist`, `build`, `.next`, `.nuxt`, `.cache`, `.idea`, `.vscode`. Files larger than 10 MiB and symlinks are also skipped | No |
 | `script` | None (script must be node or bash) | Runs a user-provided discovery script in the repo and parses its stdout into targets. Runs with `shell: false`, a curated environment with secrets stripped, a hard timeout and a bounded stdout. Script and output paths must resolve inside the repo, symlinks included | No |
 
+### Check asset paths and trust
+
+Layered check definitions may reference instruction, rules and scanner config files
+inside the operator-selected `--config-dir` package. Paths are relative to the
+check folder; shared assets elsewhere inside that config package are supported.
+Paths outside the package, including symlink/junction escapes, are rejected before
+use. Move external assets into the package when migrating existing checks. Direct
+library calls to `resolveChecks` default to the individual check folder; supply
+the optional third `assetRoot` argument to authorize a shared package explicitly.
+Already normalized absolute paths and the legacy trusted flat-config library API
+remain supported. Those programmatic APIs are not a sandbox for untrusted callers.
+
+Check packages still contain analysis instructions and may contain explicitly
+trusted discovery scripts; containment does not make arbitrary check code safe.
+Use vetted packages and scan immutable checkouts with minimal host credentials.
+
 ### Script discovery
 
 Use `script` discovery when target selection is too custom for the other

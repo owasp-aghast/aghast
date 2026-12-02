@@ -13,7 +13,8 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
-import { readFile, unlink, access, copyFile } from 'node:fs/promises';
+import { readFile, unlink, access, copyFile, cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { MOCK_MODEL_NAME } from '../src/types.js';
 import {
   semgrepInstalled,
@@ -601,6 +602,38 @@ describe('CLI mock mode: repository filtering', () => {
 
 describe('CLI mock mode: disabled checks', () => {
   afterEach(cleanupOutput);
+
+  it('authorizes legacy asset paths only for enabled checks that match the repository', async t => {
+    const temp = await mkdtemp(resolve(tmpdir(), 'aghast-inactive-assets-'));
+    t.after(() => rm(temp, { recursive: true, force: true }));
+    const config = resolve(temp, 'config');
+    await cp(disabledConfigDir, config, { recursive: true });
+    const id = 'aghast-disabled-check';
+    const legacy = resolve(temp, 'legacy.md');
+    await writeFile(legacy, 'Retired check instructions');
+    await writeFile(resolve(config, 'checks', id, id + '.json'),
+      JSON.stringify({ id, name: 'Legacy check', instructionsFile: legacy }));
+    const registryPath = resolve(config, 'checks-config.json');
+    const registry = JSON.parse(await readFile(registryPath, 'utf8'));
+    const entry = registry.checks.find((check: { id: string }) => check.id === id);
+    const scan = () => runCLI({ AGHAST_MOCK_AI: 'true' }, [repoDir, '--config-dir', config]);
+    for (const selection of [
+      { enabled: false, repositories: [] },
+      { enabled: true, repositories: ['other-org/unrelated-repository'] },
+    ]) {
+      Object.assign(entry, selection);
+      await writeFile(registryPath, JSON.stringify(registry));
+      const result = await scan();
+      assert.equal(result.exitCode, 0, result.stderr);
+      const { checks } = JSON.parse(await readFile(outputFile, 'utf8'));
+      assert.deepEqual(checks.map((check: { checkId: string }) => check.checkId), ['aghast-enabled-check']);
+    }
+    entry.repositories = [];
+    await writeFile(registryPath, JSON.stringify(registry));
+    const selected = await scan();
+    assert.notEqual(selected.exitCode, 0);
+    assert.match(selected.stderr, /outside the check asset root/);
+  });
 
   it('skips disabled checks', async () => {
     const { exitCode } = await runCLI(

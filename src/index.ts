@@ -742,24 +742,23 @@ export async function runScan(args: string[]): Promise<void> {
 
   // Two-layer config loading
   const registry = await loadCheckRegistry(configDir);
-  const checkFolders = await discoverCheckFolders(checksDirs);
+  const checkFolders = await discoverCheckFolders(checksDirs, configDir);
 
   if (checkFolders.size === 0) {
     console.error(formatError(ERROR_CODES.E2003, `No valid checks found in ${checksDirs[0]}. Each check needs a <id>/<id>.json file.`));
     process.exit(1);
   }
 
-  const allChecks = await resolveChecks(registry, checkFolders);
-
   // Analyze repository to get remote URL for check filtering
   const effectiveRepoPath = parsed.repositoryPath;
   const repoAnalysis = await analyzeRepository(effectiveRepoPath);
   const repoUrl = repoAnalysis?.repository.remoteUrl ?? effectiveRepoPath;
 
-  const filtered = await filterChecksForRepositoryAsync(allChecks, repoUrl, effectiveRepoPath);
+  const entries = await filterChecksForRepositoryAsync(registry.checks, repoUrl, effectiveRepoPath);
+  const selectedChecks = await resolveChecks({ checks: entries }, checkFolders, configDir);
   // Run lower-priority checks first; checks without a priority sort to the end.
-  const matchingChecks = sortChecksByPriority(filtered);
-  logProgress(TAG, `Found ${matchingChecks.length} matching checks (of ${allChecks.length} total)`);
+  const matchingChecks = sortChecksByPriority(selectedChecks);
+  logProgress(TAG, `Found ${matchingChecks.length} matching checks (of ${registry.checks.length} total)`);
 
   if (matchingChecks.length === 0) {
     logProgress(TAG, 'No matching checks found for this repository');
