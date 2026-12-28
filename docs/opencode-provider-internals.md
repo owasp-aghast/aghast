@@ -31,8 +31,9 @@ Developer notes for `src/opencode-provider.ts`. Documents dead ends and confirme
 internal contract. The dependency named `@opencode-ai/client` is an npm alias of
 `@opencode/client@2.1.2`: the old scope's default release is a placeholder, while
 the stable client and CLI use `@opencode/*`. CI installs `@opencode/cli@2.1.2`.
-The client event implementation uses `Promise.withResolvers`, so this provider
-requires Node.js 22+; Aghast's other providers retain Node.js 20 support.
+The client event implementation uses `Promise.withResolvers`, available in all
+supported Node.js versions. Aghast supports Node.js 22.13 or later in the 22.x
+series, 24.x, and 26.x for all providers. Node.js 20 support has ended.
 
 Sources: [JavaScript client guide](https://opencode.ai/v2/docs/build/client/),
 [HTTP API reference](https://opencode.ai/v2/docs/api), and

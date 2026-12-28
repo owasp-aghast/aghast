@@ -106,7 +106,7 @@ function fixture(options: { failure?: boolean; interrupted?: boolean; apiError?:
   return { provider: new OpenCodeProvider({ _v2Client: client }), calls, streams };
 }
 
-describe('OpenCode 2 client integration', { skip: !('withResolvers' in Promise) }, () => {
+describe('OpenCode 2 client integration', () => {
   it('waits for plugin activation before reading the provider/model catalogs', async () => {
     const { provider, calls } = fixture({ activating: true });
     try {

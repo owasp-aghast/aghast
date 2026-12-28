@@ -11,10 +11,10 @@ This guide walks you through installing aghast and setting up your environment.
 
 ## Prerequisites
 
-- **Node.js 20+**
+- **Node.js 22.13 or later in the 22.x series, 24.x, or 26.x**. Aghast no longer supports Node.js 20. If you use Node.js 20, upgrade before installing Aghast.
 - **An agent provider**, required for AI-based checks (`repository` and `targeted` types; not needed for `static` checks). Either:
   - The default `claude-code` provider, authenticated with **either** an **Anthropic API key** **or** a **logged-in local Claude session** (see step 2), or
-  - **[OpenCode 2](https://opencode.ai/v2/)** installed and authenticated for the `opencode` provider. This provider requires **Node.js 22+**.
+  - **[OpenCode 2](https://opencode.ai/v2/)** installed and authenticated for the `opencode` provider.
 
   See [Scanning → Agent Providers](scanning.md#agent-providers) for the full comparison.
 - For checks that use `opengrep` discovery: **[Opengrep](https://github.com/opengrep/opengrep)**

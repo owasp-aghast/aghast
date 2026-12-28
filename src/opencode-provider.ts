@@ -235,10 +235,6 @@ export class OpenCodeProvider implements AgentProvider {
       return;
     }
 
-    // Verify opencode binary is installed
-    if (!('withResolvers' in Promise)) {
-      throw new Error('The OpenCode 2 provider requires Node.js 22 or newer.');
-    }
     await verifyOpenCodeInstalled();
 
     const { OpenCode } = await import('@opencode-ai/client');
