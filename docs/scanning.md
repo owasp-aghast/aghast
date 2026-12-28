@@ -167,6 +167,15 @@ An optional `runtime-config.json` in the config directory (or specified via `--r
 
 Results are written to `security_checks_results.<ext>` in the target repo by default (override with `--output`).
 
+Reports replace existing regular files atomically using private temporary files.
+Symlink report destinations and linked descendant output directories are rejected;
+individual issue directories follow the same policy. Existing filenames, formats
+and repeated-scan overwrite behavior are preserved. Replacement creates a new file
+with private permissions (0600 where supported), rather than retaining an existing
+inode's mode/ACL. Choose a trusted output directory for sensitive reports. These
+portable filesystem checks target hostile checkout entries; they are not a defense
+against a separate local process concurrently renaming parent directories.
+
 - **JSON** (default) - structured results with summary, per-check details, issues, and token usage
 - **SARIF** - SARIF 2.1.0 output compatible with GitHub Code Scanning and other SARIF viewers
 - **CSV** - one row per issue (plus one row per `ERROR` check) for spreadsheet analysis. UTF-8 encoded, no BOM, RFC 4180 quoting, CRLF line endings. Descriptions are flattened to a single line and truncated to 500 chars. The structured `dataFlow` taint trace is omitted; use SARIF or JSON for the full trace.
@@ -281,6 +290,8 @@ for the full field reference for each.
 
 Diff filtering narrows findings to code touched by a git diff (plus call-graph flow). It activates automatically on all supporting discoveries whenever you provide a diff source (`--diff-ref`, `--diff-file`, `AGHAST_DIFF_REF`, or a check-level `diffRef`). OpenAnt (used for the call graph) is optional: if it isn't installed and no `AGHAST_OPENANT_DATASET` is provided, the filter falls back to **depth-0 mode** — file and line overlap only, no call-graph flow. A warning is logged when the fallback triggers. Set `checkTarget.diffFilter: false` on a specific check to exempt it. See [How It Works](how-it-works.md#diff-filtering-narrowing-a-discovery-to-changed-code) for details.
 
+Imported SARIF locations, messages and snippets are framed as untrusted evidence. A model can still misjudge a finding. Preventing command execution also requires the read-only tool restrictions in the Claude provider.
+
 Analysis modes for `targeted` checks (`checkTarget.analysisMode`):
 
 | Mode | Discovery | Description |
@@ -353,6 +364,12 @@ SARIF output carries the verdict on each result as `kind`, plus a `properties.ju
 For PR/MR pipelines you typically want to scan only the code touched by the change. Set `AGHAST_DIFF_REF` (or pass `--diff-ref`) to the base branch of the PR/MR at scan time — diff filtering activates automatically on every check whose discovery supports it. The check configs require no changes. Any individual check that should stay full-repo even during PR scans can set `checkTarget.diffFilter: false` in its definition.
 
 **Important:** the default CI checkout is usually shallow (depth 1), which stops `git diff` from seeing the base. Disable shallow cloning or fetch the base branch explicitly before running the scan. Settings: GitHub Actions `fetch-depth: 0` on the checkout action; GitLab CI `GIT_DEPTH: "0"` as a job variable (plus an explicit `git fetch origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"` since GitLab's shallow clone doesn't pull the target branch even at full depth).
+
+Diff filtering treats `--diff-ref` and configured refs as revision expressions,
+never Git options. External diff programs, textconv and color are disabled for the
+machine-readable patch. Normal refs and revision ranges remain supported. When
+invoking from a checkout, remember that dotenv loads its `.env`; prefer a trusted
+working directory and explicit CI diff inputs for untrusted repositories.
 
 ### Diff-ref value per platform
 
