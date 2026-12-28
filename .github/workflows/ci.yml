@@ -157,7 +157,7 @@ jobs:
       matrix:
         os: ${{ github.event.repository.name == 'aghast' && fromJSON('["windows-latest","ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
         shard: [1, 2, 3, 4]
-        node-version: ['20', '22', '24']
+        node-version: ['22', '24', '26']
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,7 +169,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Run tests (shard ${{ matrix.shard }}/3)
+      - name: Run tests (shard ${{ matrix.shard }}/4)
         shell: bash
         run: |
           # Shard 1: cli-mock-mode-2 (~35s CI, env-var tests)
@@ -586,7 +586,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ github.event.repository.name == 'aghast' && fromJSON('["windows-latest","ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
-        node-version: ['20', '22', '24']
+        node-version: ['22', '24', '26']
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

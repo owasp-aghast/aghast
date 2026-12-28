@@ -51,10 +51,10 @@ There are almost certainly other ways of achieving this, but to our mind, this a
 
 ## Prerequisites
 
-- **Node.js 20+**
+- **Node.js 22.13 or later in the 22.x series, 24.x, or 26.x**. Node.js 20 reached end of life on April 30, 2026. Aghast no longer supports it.
 - **An agent provider**, required for AI-based checks (`repository` and `targeted` types; not needed for `static` checks). Either:
   - An **Anthropic API key** for the default `claude-code` provider, or
-  - **[OpenCode 2](https://opencode.ai/v2/)** installed (`npm install -g @opencode/cli@2`) and authenticated for the `opencode` provider. This provider requires **Node.js 22+**.
+  - **[OpenCode 2](https://opencode.ai/v2/)** installed (`npm install -g @opencode/cli@2`) and authenticated for the `opencode` provider.
 
   See [Scanning → Agent Providers](docs/scanning.md#agent-providers) for the full comparison.
 - For checks that use `opengrep` discovery: **[Opengrep](https://github.com/opengrep/opengrep)** (LGPL-2.1)
